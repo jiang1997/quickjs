@@ -36338,16 +36338,18 @@ static void put_short_code(DynBuf *bc_out, int op, int idx)
 /* peephole optimizations and resolve goto/labels */
 static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
 {
-    int pos, pos_next, bc_len, op, op1, len, i, line_num, col_num, patch_offsets;
+    int pos, pos_next, bc_len, op, op1, len, i, line_num, col_num;
     const uint8_t *bc_buf;
     DynBuf bc_out;
     LabelSlot *label_slots, *ls;
     RelocEntry *re, *re_next;
     CodeContext cc;
-    int label;
+    int label, first_label, last_label;
     JumpSlot *jp;
 
     label_slots = s->label_slots;
+    first_label = -1;
+    last_label = -1;
 
     line_num = s->line_num;
     col_num = s->col_num;
@@ -36456,6 +36458,12 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
                 ls = &label_slots[label];
                 assert(ls->addr == -1);
                 ls->addr = bc_out.size;
+                ls->pos = -1;
+                if (last_label < 0)
+                    first_label = label;
+                else
+                    label_slots[last_label].pos = label;
+                last_label = label;
                 /* resolve the relocation entries */
                 for(re = ls->first_reloc; re != NULL; re = re_next) {
                     int diff = ls->addr - re->addr;
@@ -37155,76 +37163,96 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s)
     }
 
     /* more jump optimizations */
-    patch_offsets = 0;
-    for (i = 0, jp = s->jump_slots; i < s->jump_count; i++, jp++) {
-        LabelSlot *ls;
-        JumpSlot *jp1;
-        int j, pos, diff, delta;
+    if (!dbuf_error(&bc_out)) {
+        int total_delta = 0;
+        int src_pos = 0;
+        int cur_label = first_label;
+        int cur_loc = 0;
 
-        delta = 3;
-        switch (op = jp->op) {
-        case OP_goto16:
-            delta = 1;
-            /* fall thru */
-        case OP_if_false:
-        case OP_if_true:
-        case OP_goto:
-            pos = jp->pos;
-            diff = s->label_slots[jp->label].addr - pos;
-            if (diff >= -128 && diff <= 127 + delta) {
-                //put_u8(bc_out.buf + pos, diff);
-                jp->size = 1;
-                if (op == OP_goto16) {
-                    bc_out.buf[pos - 1] = jp->op = OP_goto8;
-                } else {
-                    bc_out.buf[pos - 1] = jp->op = OP_if_false8 + (op - OP_if_false);
-                }
-                goto shrink;
-            } else
-            if (diff == (int16_t)diff && op == OP_goto) {
-                //put_u16(bc_out.buf + pos, diff);
-                jp->size = 2;
-                delta = 2;
-                bc_out.buf[pos - 1] = jp->op = OP_goto16;
-            shrink:
-                /* XXX: should reduce complexity, using 2 finger copy scheme */
-                memmove(bc_out.buf + pos + jp->size, bc_out.buf + pos + jp->size + delta,
-                        bc_out.size - pos - jp->size - delta);
-                bc_out.size -= delta;
-                patch_offsets++;
-                for (j = 0, ls = s->label_slots; j < s->label_count; j++, ls++) {
-                    if (ls->addr > pos)
-                        ls->addr -= delta;
-                }
-                for (j = i + 1, jp1 = jp + 1; j < s->jump_count; j++, jp1++) {
-                    if (jp1->pos > pos)
-                        jp1->pos -= delta;
-                }
-                for (j = 0; j < s->source_loc_count; j++) {
-                    if (s->source_loc_slots[j].pc > pos)
-                        s->source_loc_slots[j].pc -= delta;
-                }
-                continue;
+        for (i = 0, jp = s->jump_slots; i < s->jump_count; i++, jp++) {
+            int orig_pos = jp->pos;
+            int new_pos, target_addr, diff, delta;
+
+            while (cur_label >= 0 && label_slots[cur_label].addr <= orig_pos) {
+                label_slots[cur_label].addr -= total_delta;
+                cur_label = label_slots[cur_label].pos;
             }
-            break;
-        }
-    }
+            while (cur_loc < s->source_loc_count &&
+                   s->source_loc_slots[cur_loc].pc <= (uint32_t)orig_pos) {
+                s->source_loc_slots[cur_loc].pc -= total_delta;
+                cur_loc++;
+            }
 
-    if (patch_offsets) {
-        JumpSlot *jp1;
-        int j;
-        for (j = 0, jp1 = s->jump_slots; j < s->jump_count; j++, jp1++) {
-            int diff1 = s->label_slots[jp1->label].addr - jp1->pos;
-            switch (jp1->size) {
-            case 1:
-                put_u8(bc_out.buf + jp1->pos, diff1);
+            new_pos = orig_pos - total_delta;
+            jp->pos = new_pos;
+
+            delta = 3;
+            switch (op = jp->op) {
+            case OP_goto16:
+                delta = 1;
+                /* fall thru */
+            case OP_if_false:
+            case OP_if_true:
+            case OP_goto:
+                target_addr = label_slots[jp->label].addr;
+                if (target_addr <= orig_pos)
+                    diff = target_addr - new_pos;
+                else
+                    diff = target_addr - orig_pos;
+                if (diff >= -128 && diff <= 127 + delta) {
+                    jp->size = 1;
+                    if (op == OP_goto16) {
+                        bc_out.buf[orig_pos - 1] = jp->op = OP_goto8;
+                    } else {
+                        bc_out.buf[orig_pos - 1] = jp->op = OP_if_false8 + (op - OP_if_false);
+                    }
+                    goto shrink;
+                } else if (diff == (int16_t)diff && op == OP_goto) {
+                    jp->size = 2;
+                    delta = 2;
+                    bc_out.buf[orig_pos - 1] = jp->op = OP_goto16;
+                shrink:
+                    if (total_delta > 0) {
+                        memmove(bc_out.buf + src_pos - total_delta,
+                                bc_out.buf + src_pos,
+                                orig_pos + jp->size - src_pos);
+                    }
+                    src_pos = orig_pos + jp->size + delta;
+                    total_delta += delta;
+                    break;
+                }
                 break;
-            case 2:
-                put_u16(bc_out.buf + jp1->pos, diff1);
-                break;
-            case 4:
-                put_u32(bc_out.buf + jp1->pos, diff1);
-                break;
+            }
+        }
+
+        if (total_delta > 0) {
+            if ((size_t)src_pos < bc_out.size) {
+                memmove(bc_out.buf + src_pos - total_delta,
+                        bc_out.buf + src_pos,
+                        bc_out.size - src_pos);
+            }
+            bc_out.size -= total_delta;
+            while (cur_label >= 0) {
+                label_slots[cur_label].addr -= total_delta;
+                cur_label = label_slots[cur_label].pos;
+            }
+            while (cur_loc < s->source_loc_count) {
+                s->source_loc_slots[cur_loc].pc -= total_delta;
+                cur_loc++;
+            }
+            for (i = 0, jp = s->jump_slots; i < s->jump_count; i++, jp++) {
+                int diff1 = label_slots[jp->label].addr - jp->pos;
+                switch (jp->size) {
+                case 1:
+                    put_u8(bc_out.buf + jp->pos, diff1);
+                    break;
+                case 2:
+                    put_u16(bc_out.buf + jp->pos, diff1);
+                    break;
+                case 4:
+                    put_u32(bc_out.buf + jp->pos, diff1);
+                    break;
+                }
             }
         }
     }
