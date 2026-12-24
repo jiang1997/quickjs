@@ -28,17 +28,25 @@ static JSValue eval(JSContext *ctx, const char *code)
 
 static void template_division(void)
 {
-    static const char code[] =
-        "function f() { return ((`v` / [1]) % 3); }\n";
+    static const char *const sources[] = {
+        "function f() { return ((`v` / [1]) % 3); }\n",
+        "(`${1}2` / 3);\n",
+        "(String.raw`12` / 3);\n",
+    };
     const int flags[] = { JS_EVAL_TYPE_GLOBAL, JS_EVAL_FLAG_COMPILE_ONLY };
 
     for (size_t i = 0; i < countof(flags); i++) {
         JSRuntime *rt = new_runtime();
         JSContext *ctx = JS_NewContext(rt);
-        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", flags[i]);
-        assert(!JS_IsException(ret));
-        assert(!JS_HasException(ctx));
-        JS_FreeValue(ctx, ret);
+
+        for (size_t j = 0; j < countof(sources); j++) {
+            const char *source = sources[j];
+            JSValue ret = JS_Eval(ctx, source, strlen(source), "<input>", flags[i]);
+            assert(!JS_IsException(ret));
+            assert(!JS_HasException(ctx));
+            JS_FreeValue(ctx, ret);
+        }
+
         JS_FreeContext(ctx);
         JS_FreeRuntime(rt);
     }

@@ -418,6 +418,36 @@ function test_template_skip()
     assert(quotient, 4);
 }
 
+function test_template_division_lookahead()
+{
+    var quotient = (`8` / /[)]/.test(")"));
+    assert(quotient, 8);
+    quotient = (`8` / /=[)]/.test("=)"));
+    assert(quotient, 8);
+
+    quotient = (`${`12` / 3}8` / 4);
+    assert(quotient, 12);
+
+    var sum = 0;
+    for (var i = `8` / 2; i < 6; i++)
+        sum += i;
+    assert(sum, 9);
+
+    var { value = `8` / 2, used, ...rest } = { used: 2, extra: 1 };
+    assert(value, 4);
+    assert(used, 2);
+    assert(rest.extra, 1);
+    assert(Object.keys(rest).length, 1);
+
+    function withDefault({ [`8` / 2]: value }, read = () => value) {
+        var value = 9;
+        return [read(), value];
+    }
+    var values = withDefault({ 4: 6 });
+    assert(values[0], 6);
+    assert(values[1], 9);
+}
+
 function test_template_tostring_order()
 {
     /* each substitution is converted with ToString right after it is
@@ -1148,6 +1178,7 @@ test_arguments();
 test_class();
 test_template();
 test_template_skip();
+test_template_division_lookahead();
 test_template_tostring_order();
 test_object_literal();
 test_regexp_skip();
