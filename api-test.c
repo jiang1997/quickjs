@@ -26,6 +26,24 @@ static JSValue eval(JSContext *ctx, const char *code)
     return JS_Eval(ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_GLOBAL);
 }
 
+static void template_division(void)
+{
+    static const char code[] =
+        "function f() { return ((`v` / [1]) % 3); }\n";
+    const int flags[] = { JS_EVAL_TYPE_GLOBAL, JS_EVAL_FLAG_COMPILE_ONLY };
+
+    for (size_t i = 0; i < countof(flags); i++) {
+        JSRuntime *rt = new_runtime();
+        JSContext *ctx = JS_NewContext(rt);
+        JSValue ret = JS_Eval(ctx, code, strlen(code), "<input>", flags[i]);
+        assert(!JS_IsException(ret));
+        assert(!JS_HasException(ctx));
+        JS_FreeValue(ctx, ret);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+}
+
 static JSValue cfunc_callback(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -3281,6 +3299,7 @@ static void regexp_class_strings_bytecode(void)
 
 int main(void)
 {
+    template_division();
     cfunctions();
     sync_call();
     async_call();

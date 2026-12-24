@@ -405,6 +405,17 @@ function test_template_skip()
     var a = "Bar";
     var { b = `${a + `a${a}` }baz` } = {};
     assert(b, "BaraBarbaz");
+
+    var divisor = 2;
+    var quotient = ((`8` / [divisor]) % 3);
+    assert(quotient, 1);
+
+    var divide = (x = String.raw`${/a[)]/.test("a)") ? 8 : 0}${
+        /=[)]/.test("=)") ? "" : "0"}` / 2) => x;
+    assert(divide(), 4);
+
+    [quotient = `${8}` / 2] = [];
+    assert(quotient, 4);
 }
 
 function test_template_tostring_order()

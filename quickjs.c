@@ -25613,7 +25613,10 @@ static int js_parse_skip_parens_token(JSParseState *s, int *pbits, bool no_line_
             break;
         }
         /* last_tok is only used to recognize regexps */
-        if (s->token.val == TOK_IDENT &&
+        if (s->token.val == TOK_TEMPLATE && s->token.u.str.sep == '`') {
+            /* A completed template is an operand, like a string literal. */
+            last_tok = TOK_STRING;
+        } else if (s->token.val == TOK_IDENT &&
             (token_is_pseudo_keyword(s, JS_ATOM_of) ||
              token_is_pseudo_keyword(s, JS_ATOM_yield))) {
             last_tok = TOK_OF;
